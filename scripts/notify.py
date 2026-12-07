@@ -20,7 +20,8 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-IN_PLUGIN = (HERE.parent / ".claude-plugin/plugin.json").is_file()
+IN_PLUGIN = any((HERE.parent / manifest / "plugin.json").is_file()
+                for manifest in (".claude-plugin", ".codex-plugin"))
 
 
 def configure_host(host):
@@ -288,23 +289,56 @@ def codex_terminals():
     return result
 
 
+CODEX_VALUE_OPTIONS = {
+    "-a", "--ask-for-approval", "-c", "--config", "-C", "--cd", "-i", "--image",
+    "-m", "--model", "-p", "--profile", "-s", "--sandbox", "--add-dir", "--disable",
+    "--enable", "--env", "--local-provider", "--remote", "--remote-auth-token-env",
+}
+CODEX_FLAGS = {
+    "--approve-for-me", "--cloud", "--dangerously-bypass-approvals-and-sandbox",
+    "--dangerously-bypass-hook-trust", "--full-auto", "--no-alt-screen", "--no-daemon",
+    "--oss", "--search", "--strict-config", "--worktree",
+}
+
+
 def resumed_session(argv):
-    # An exact CLI session UUID is usable evidence. Never match a UUID embedded
-    # in a prompt, a directory, or a process's inherited daemon environment.
+    """Read only an explicit resume UUID. An unknown option may change its meaning."""
+    positionals = []
     index = 1
-    value_options = {"-c", "--config", "-p", "--profile", "-m", "--model", "-C", "--cd",
-                     "--enable", "--disable", "--remote", "--remote-auth-token-env"}
-    while index < len(argv) and argv[index].startswith("-"):
-        option = argv[index]
-        if option in value_options:
-            index += 2
-        elif "=" in option or option in {"--no-alt-screen", "--full-auto", "--no-daemon"}:
-            index += 1
-        else:
-            return None  # unknown option: don't guess where its value ends
-    if index + 1 < len(argv) and argv[index] == "resume":
-        if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", argv[index + 1]):
-            return argv[index + 1].lower()
+    while index < len(argv):
+        arg = argv[index]
+        index += 1
+        if arg == "--":
+            if not positionals:
+                return None
+            positionals.extend(argv[index:])
+            break
+        if not arg.startswith("-"):
+            if not positionals and arg != "resume":
+                return None
+            positionals.append(arg)
+            continue
+        if arg in CODEX_FLAGS or (positionals and arg in {"--all", "--include-non-interactive"}):
+            continue
+
+        # Long options accept --key=value. Short ones also accept -kvalue.
+        name = arg.partition("=")[0] if arg.startswith("--") else arg[:2]
+        if name not in CODEX_VALUE_OPTIONS:
+            return None  # includes --last, where the CLI chooses the session
+        if arg != name:
+            continue
+        if index == len(argv) or argv[index].startswith("-"):
+            return None
+        index += 1
+        if arg in {"-i", "--image"}:
+            # A separate image list consumes every following word up to an option.
+            while index < len(argv) and not argv[index].startswith("-"):
+                index += 1
+
+    if len(positionals) in (2, 3):
+        session = positionals[1]
+        if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", session):
+            return session.lower()
     return None
 
 

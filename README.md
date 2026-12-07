@@ -4,7 +4,7 @@ Get a macOS notification when Codex CLI or Claude Code finishes an answer.
 In iTerm2, clicking the banner can return you to the tab or tmux pane where
 you started the session. Claude Code also notifies when it needs your attention.
 
-The plugin is named `notifier`.
+The plugin is named `notifier`. It is independent of Anthropic and OpenAI.
 
 ## What it does
 

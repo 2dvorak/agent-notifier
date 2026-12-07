@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import runpy
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -40,6 +42,44 @@ class CodexTests(unittest.TestCase):
                      ["-c", "resume", SESSION], ["resume", "prompt " + SESSION]):
             with self.subTest(args=args):
                 self.assertIsNone(notify.resumed_session(["codex", *args]))
+
+    def test_resume_accepts_flags_and_option_values_on_either_side(self):
+        options = (
+            ["--search"], ["--oss"], ["--cloud"], ["--strict-config"], ["--approve-for-me"],
+            ["--worktree"], ["--dangerously-bypass-approvals-and-sandbox"],
+            ["--dangerously-bypass-hook-trust"], ["-s", "read-only"], ["--sandbox=read-only"],
+            ["-a", "never"], ["--ask-for-approval", "on-request"], ["-mexample"],
+            ["--add-dir", SESSION], ["--env", "dev"], ["--local-provider", "ollama"],
+            ["--image=picture.png"], ["-i", "one.png", "two.png", "--no-alt-screen"],
+        )
+        for option in options:
+            for args in ([*option, "resume", SESSION], ["resume", *option, SESSION]):
+                with self.subTest(args=args):
+                    self.assertEqual(notify.resumed_session(["codex", *args]), SESSION)
+
+    def test_options_and_prompts_cannot_supply_the_session_id(self):
+        for args in (["resume", "--unknown=value", SESSION], ["--unknown", "resume", SESSION],
+                     ["resume", "--add-dir", SESSION], ["--image", "one.png", "resume", SESSION],
+                     ["resume", "-i", "one.png", SESSION], ["resume", SESSION, "--last"],
+                     ["resume", "--last", SESSION], ["resume", "name", SESSION]):
+            with self.subTest(args=args):
+                self.assertIsNone(notify.resumed_session(["codex", *args]))
+        self.assertEqual(notify.resumed_session(["codex", "resume", "--", SESSION, "--last"]), SESSION)
+
+    def test_codex_only_install_keeps_the_click_handler_after_a_cache_update(self):
+        with tempfile.TemporaryDirectory() as cache:
+            root = Path(cache)
+            manifest = root / ".codex-plugin/plugin.json"
+            manifest.parent.mkdir()
+            manifest.write_text("{}")
+            script = root / "scripts/notify.py"
+            script.parent.mkdir()
+            shutil.copyfile(notify.__file__, script)
+            runtime = runpy.run_path(str(script))
+            runtime["configure_host"]("codex")
+            stable = runtime["stable_runtime"]()
+        self.assertEqual(stable, Path(os.environ["CODEX_HOME"]) / "notification-support/agent-notifier/notify.py")
+        self.assertEqual(stable.read_bytes(), Path(notify.__file__).read_bytes())
 
     def test_click_revalidates_the_originating_process_and_rejects_ambiguity(self):
         rows = ("11 ttys001 Mon Jan  1 09:00:00 2024 /app/codex\n"
