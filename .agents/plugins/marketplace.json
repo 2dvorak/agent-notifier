@@ -1,0 +1,12 @@
+{
+  "name": "agent-notifier",
+  "interface": {"displayName": "Agent Notifier"},
+  "plugins": [
+    {
+      "name": "notifier",
+      "source": {"source": "local", "path": "./"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "description": "Show a local macOS notification after a Codex answer.",
+  "hooks": {
+    "Stop": [{
+      "hooks": [{
+        "type": "command",
+        "command": "[ \"$(uname -s)\" = Darwin ] || exit 0; p=$(command -v python3) || exit 0; [ \"$p\" != /usr/bin/python3 ] || /usr/bin/xcode-select -p >/dev/null 2>&1 || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/scripts/hook.py\" --codex",
+        "async": true,
+        "timeout": 20
+      }]
+    }]
+  }
+}

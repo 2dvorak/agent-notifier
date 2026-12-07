@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build, check and test the native notifier app used by the Claude Code hooks.
+"""Build, check and test the native notifier app used by Codex CLI and Claude Code.
 
 Without this app the hooks still notify, through a plain AppleScript banner.
 The app adds an icon and a click action that returns to the originating
-iTerm2 session and tmux pane. Nothing here edits Claude Code settings.
+iTerm2 session and tmux pane. Setup keeps notifier settings in the host’s state directory.
 """
 
 import argparse
@@ -28,6 +28,7 @@ ITERM_BUNDLE = "com.googlecode.iterm2"
 REGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 ICON_APPS = {
     "claude": ("/Applications/Claude.app", "~/Applications/Claude.app"),
+    "codex": ("/Applications/Codex.app", "~/Applications/Codex.app", "/Applications/ChatGPT.app", "~/Applications/ChatGPT.app"),
     "iterm": ("/Applications/iTerm.app", "~/Applications/iTerm.app"),
     "terminal": ("/System/Applications/Utilities/Terminal.app",),
 }
@@ -66,7 +67,7 @@ def choose_icon(choice):
     if choice == "none":
         return None
     if choice == "auto":
-        for kind in ICON_APPS:
+        for kind in (("codex" if native.AGENT == "Codex" else "claude"), "iterm", "terminal"):
             app = installed_app(kind)
             try:
                 if app:
@@ -81,7 +82,7 @@ def choose_icon(choice):
         return app_icon(app)
     icon = Path(choice).expanduser().resolve()
     if icon.suffix.lower() != ".icns" or not icon.is_file():
-        raise ValueError("--icon must be auto, claude, iterm, terminal, none, or an existing .icns file.")
+        raise ValueError("--icon must be auto, claude, codex, iterm, terminal, none, or an existing .icns file.")
     return icon
 
 
@@ -116,7 +117,7 @@ def build_app(destination, icon):
             "LSMinimumSystemVersion": "10.14",
             "LSUIElement": True,
             "NSPrincipalClass": "NSApplication",
-            "NSAppleEventsUsageDescription": "Select the iTerm tab and tmux pane of the Claude Code session when you click its notification.",
+            "NSAppleEventsUsageDescription": "Select the iTerm tab and tmux pane of the originating session when you click its notification.",
         }
         if icon:
             info["CFBundleIconFile"] = "icon"
@@ -137,7 +138,8 @@ def validate_app(app):
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError(f"Missing notifier executable in {app}.")
-    if info.get("CFBundleName") != APP_NAME or not str(info.get("CFBundleShortVersionString", "")).startswith("3."):
+    if (info.get("CFBundleName") != APP_NAME or not str(info.get("CFBundleShortVersionString", "")).startswith("3.")
+            or (native.AGENT == "Codex" and info.get("CFBundleIdentifier") != BUNDLE_ID)):
         raise ValueError(f"{app} is not a compatible {APP_NAME} app; leaving it unchanged.")
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app], capture_output=True)
     return binary, info
@@ -171,8 +173,12 @@ def install(args):
         print("Built", args.app, "with", f"the icon from {icon}" if icon else "the generic app icon")
     binary, info = validate_app(args.app)
     settings = {"schema_version": 1, "notifier": str(binary), "bundle_id": info["CFBundleIdentifier"]}
+    try:
+        run([REGISTER, "-f", args.app], capture_output=True, text=True)
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or str(exc)).strip()
+        raise ValueError(f"macOS could not register {args.app}. Run install in your logged-in terminal. {detail}") from exc
     write_if_changed(native.STATE_DIR / "settings.json", (json.dumps(settings, indent=2) + "\n").encode())
-    run([REGISTER, "-f", args.app], capture_output=True)
     print("Settings:", native.STATE_DIR / "settings.json")
     if not iterm_installed():
         print("iTerm2 is not installed: notifications will appear, but clicking them will not focus a terminal.")
@@ -196,7 +202,12 @@ def diagnose(args):
 
 
 def inspect_or_test(args):
-    target = native.capture_claude_target(pid=args.claude_pid) if args.claude_pid else native.capture_target()
+    if args.session_id:
+        target = native.capture_codex_target({"session_id": args.session_id})
+    elif args.claude_pid:
+        target = native.capture_claude_target(pid=args.claude_pid)
+    else:
+        target = native.capture_target()
     if args.command == "inspect":
         print(json.dumps({"target": target, "resolved_iterm": native.resolve_target(target)}, indent=2))
         return 0
@@ -213,18 +224,25 @@ def inspect_or_test(args):
 
 
 def main():
+    global APP_NAME, BUNDLE_ID
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("install", "diagnose", "inspect", "test", "build"))
-    parser.add_argument("--app", type=Path, default=native.DEFAULT_APP,
-                        help="Notifier app location (default: %(default)s)")
+    parser.add_argument("--host", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--app", type=Path, help="Override the selected host's notifier app location")
     parser.add_argument("--icon", default="auto",
-                        help="For new builds: auto (Claude, iTerm, then Terminal), claude, iterm, terminal, none, or a .icns path")
+                        help="Icon for new builds: auto, claude, codex, iterm, terminal, none, or a .icns path")
     parser.add_argument("--claude-pid", type=int,
                         help="For inspect/test: use this running Claude terminal process instead of the invoking shell")
+    parser.add_argument("--session-id", help="For Codex inspect/test: use this explicitly resumed conversation")
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise ValueError("These notifications require macOS.")
-    args.app = args.app.expanduser().resolve()
+    native.configure_host(args.host)
+    APP_NAME = native.DEFAULT_APP.stem
+    BUNDLE_ID = "local.agent-notifier.codex" if args.host == "codex" else "local.claude.notifications"
+    if (args.session_id and args.host != "codex") or (args.claude_pid and args.host != "claude"):
+        parser.error("The terminal selector must match the selected host.")
+    args.app = (args.app or native.DEFAULT_APP).expanduser().resolve()
     if args.command == "build":
         print(build_app(args.app, choose_icon(args.icon)))
         return 0
