@@ -1,0 +1,4 @@
+terminal-notifier 3.1.0
+https://github.com/julienXX/terminal-notifier
+Commit ac959e57d059cc799af0929842fb0169ff458315
+Sources unchanged; native app bundle is built locally by setup.py.

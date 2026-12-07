@@ -1,0 +1,10 @@
+{
+  "name": "notifier",
+  "version": "0.1.0",
+  "description": "macOS notification when Claude Code finishes an answer or needs attention. Click it to return to the exact iTerm2 tab and tmux pane.",
+  "author": {
+    "name": "Sawyer"
+  },
+  "license": "MIT",
+  "keywords": ["notifications", "macos", "hooks", "iterm2", "tmux"]
+}

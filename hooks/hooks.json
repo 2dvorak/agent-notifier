@@ -1,0 +1,27 @@
+{
+  "description": "macOS notification when Claude Code finishes an answer or needs attention.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$(uname -s)\" = Darwin ] || exit 0; p=$(command -v python3) || exit 0; [ \"$p\" != /usr/bin/python3 ] || /usr/bin/xcode-select -p >/dev/null 2>&1 || exit 0; exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$(uname -s)\" = Darwin ] || exit 0; p=$(command -v python3) || exit 0; [ \"$p\" != /usr/bin/python3 ] || /usr/bin/xcode-select -p >/dev/null 2>&1 || exit 0; exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

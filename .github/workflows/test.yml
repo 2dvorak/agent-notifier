@@ -1,0 +1,18 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests (system Python)
+        run: /usr/bin/python3 -m unittest discover -s tests -v
+      - name: Unit tests (current Python)
+        run: python3 -m unittest discover -s tests
+      - name: Build the notifier app
+        run: python3 scripts/setup.py build --app "$RUNNER_TEMP/Claude Notifications.app" --icon terminal
