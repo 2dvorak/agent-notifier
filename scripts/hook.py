@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Claude Code Stop / Notification hook: one macOS notification per final answer.
+"""macOS notifications for Codex CLI and Claude Code.
 
-A Stop hook fires on every stop attempt, and another Stop hook may block that
+In Claude Code, a Stop hook fires on every stop attempt, and another Stop hook may block that
 stop so Claude keeps working. To notify only for the final answer, the Stop
 path starts a detached child that waits for Claude Code to append its
 `stop_hook_summary` transcript entry, and notifies only when that entry does
@@ -70,9 +70,9 @@ def last_assistant_text_from_transcript(path):
     return ""
 
 
-def capture_target():
+def capture_target(codex_event=None):
     try:
-        target = native.capture_claude_target()
+        target = native.capture_claude_target() if codex_event is None else native.capture_codex_target(codex_event)
         native.route_log("captured", target)
         return target
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -116,7 +116,7 @@ def notify(message, event, target):
             log("native delivery failed; using the basic notification: " + str(exc))
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             log("native delivery failed; using the basic notification: " + str(exc))
-    else:
+    elif native.AGENT == "Claude Code":
         hint_once()
     project = os.path.basename((event.get("cwd") or "").rstrip("/"))
     basic_notification(message, native.AGENT, project)
@@ -178,6 +178,13 @@ def main():
     except (TypeError, ValueError):
         return 0
     if not isinstance(event, dict):
+        return 0
+    if sys.argv[1:] == ["--codex"]:
+        if event.get("hook_event_name") != "Stop":
+            return 0
+        native.configure_host("codex")
+        body = native.compact(event.get("last_assistant_message"), BODY_LIMIT) or "Task complete"
+        notify(body, event, capture_target(codex_event=event))
         return 0
     # Only the fields a notification needs travel to the detached child.
     kind = event.get("hook_event_name", "")

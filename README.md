@@ -1,14 +1,14 @@
 # agent-notifier
 
-A Claude Code plugin that shows a macOS notification when Claude finishes an
-answer or needs your attention. Click the notification to return to the exact
-iTerm2 tab and tmux pane that the session runs in.
+Get a macOS notification when Codex CLI or Claude Code finishes an answer.
+In iTerm2, clicking the banner can return you to the tab or tmux pane where
+you started the session. Claude Code also notifies when it needs your attention.
 
-The plugin is named `notifier`. It is not affiliated with Anthropic.
+The plugin is named `notifier`.
 
 ## What it does
 
-- **Notifies once, for the final answer.** Other plugins' Stop hooks can keep
+- **Waits for Claude Code’s final answer.** Other plugins' Stop hooks can keep
   Claude working after it tries to stop. This plugin waits for Claude Code's
   stop summary and stays silent when the turn continues.
 - **Returns to the right place.** A click switches tmux to the originating
@@ -17,16 +17,16 @@ The plugin is named `notifier`. It is not affiliated with Anthropic.
 - **Never guesses.** If the Claude process, the tmux server or the pane has
   restarted since the notification, the click is refused instead of landing in
   some other terminal.
-- **Also covers attention requests**, such as permission prompts. Idle and
+- **Also covers Claude Code attention requests**, such as permission prompts. Idle and
   login notices, which repeat the answer notification, are dropped.
 - **Stays on your Mac.** There is no network access, daemon, telemetry or
-  downloaded binary. The code is about 800 lines of standard-library Python
+  downloaded binary. It uses standard-library Python
   and a vendored copy of [terminal-notifier](https://github.com/julienXX/terminal-notifier),
   compiled on your machine.
 
 ## Requirements
 
-- macOS and Claude Code.
+- macOS with Codex CLI or Claude Code.
 - `python3` 3.9 or later on your `PATH`. The one that ships with Apple's
   Command Line Tools works. Without Python the hooks do nothing.
 - For the icon and click-to-focus: Apple's Command Line Tools
@@ -37,6 +37,30 @@ In other terminals you still get notifications. Clicking them does not focus
 a terminal.
 
 ## Install
+
+### Codex CLI
+
+Run these commands in a terminal:
+
+```sh
+codex plugin marketplace add 2dvorak/agent-notifier
+codex plugin add notifier@agent-notifier
+```
+
+Start a new Codex session. Open `/hooks` and trust the plugin’s `Stop` hook.
+Send a prompt to receive a completion banner. For the native icon and
+click-to-focus, ask Codex to run `$notifier-setup`. Allow notifications for
+**Agent Notifier for Codex** and approve iTerm2 control when prompted on the
+first click.
+
+For a clickable answer banner, open iTerm2 or a local tmux pane and launch
+`codex resume <session-id>` with the conversation’s explicit UUID. A new
+conversation or a resume through the picker still gets a banner. The hook
+can attach a click action only when it finds exactly one terminal launched
+with that UUID. Switching conversations inside a running TUI does not update
+its launch arguments.
+
+### Claude Code
 
 In Claude Code:
 
@@ -55,7 +79,7 @@ claude plugin install notifier@agent-notifier
 
 Notifications start immediately as plain banners with a Script Editor icon.
 
-## Set up the icon and click-to-focus
+## Set up the Claude Code icon and click-to-focus
 
 In Claude Code, run:
 
@@ -85,7 +109,12 @@ icon ships in this repository.
 
 ## How it works
 
-`hooks/hooks.json` registers one command for the `Stop` and `Notification`
+Codex loads its own `Stop` hook from `hooks/codex.json`. It sends a preview
+of the last assistant message. For an explicitly resumed session, it matches
+the event’s session ID to a local Codex process and checks its terminal. On
+click, it checks the process and destination again before switching panes.
+
+For Claude Code, `hooks/hooks.json` registers one command for the `Stop` and `Notification`
 events. It does nothing on other operating systems.
 
 On `Stop`, `scripts/hook.py` records which terminal the Claude process runs
@@ -103,7 +132,9 @@ Files outside the plugin:
 | Path | Content |
 | --- | --- |
 | `~/Applications/Claude Notifications.app` | The notifier app, built by setup |
-| `~/Library/Application Support/agent-notifier/` | Click handler copy, settings, routing log |
+| `~/Library/Application Support/agent-notifier/` | Claude Code click handler, settings and routing log |
+| `~/Applications/Agent Notifier for Codex.app` | Codex notifier app, built by setup |
+| `$CODEX_HOME/notification-support/agent-notifier/` | Codex click handler, settings and routing log (`CODEX_HOME` defaults to `~/.codex`) |
 
 ## Limits
 
@@ -118,21 +149,26 @@ Files outside the plugin:
 
 ## Privacy
 
-The notification shows up to 240 characters of Claude's answer, subject to
+The notification shows up to 240 characters of the answer, subject to
 your macOS preview and lock-screen settings. The routing log
 (`routing.jsonl`, capped at 256 KB) holds terminal identifiers and outcomes.
 It never holds prompt or answer text.
 
 ## Troubleshooting
 
-Run `/notifier:setup` and describe the problem, or run
-`python3 scripts/setup.py diagnose`.
+In Codex, run `$notifier-setup`. From a clone, use
+`python3 scripts/setup.py diagnose --host codex`. To check the destination
+for a running conversation, use
+`python3 scripts/setup.py inspect --host codex --session-id <session-id>`.
+The setup test targets the invoking terminal by default.
 
-- **No notification:** check System Settings > Notifications > Claude
-  Notifications, and Focus / Do Not Disturb.
+In Claude Code, run `/notifier:setup` or `python3 scripts/setup.py diagnose`.
+
+- **No notification:** check System Settings > Notifications for the notifier app
+  and check Focus / Do Not Disturb.
 - **Script Editor icon:** the notifier app is not built, or it failed to
   deliver. Run `install`, then `diagnose`.
-- **Silencing:** turn off notifications for Claude Notifications in System
+- **Silencing:** turn off notifications for the notifier app in System
   Settings. The plugin then sends nothing, not even plain banners. Before the
   app is built there is no such switch: disable the plugin instead.
 - **Click does nothing:** run `inspect` from that terminal and read the last
@@ -142,6 +178,13 @@ Run `/notifier:setup` and describe the problem, or run
   `AGENT_NOTIFIER_LOG=/tmp/notify.log` and read that file.
 
 ## Update and uninstall
+
+For Codex, run `codex plugin marketplace upgrade agent-notifier` and
+`codex plugin add notifier@agent-notifier` to install the updated plugin.
+To uninstall, run `codex plugin remove notifier@agent-notifier`. The app and
+state directory listed above can be removed separately.
+
+For Claude Code:
 
 ```sh
 claude plugin marketplace update agent-notifier

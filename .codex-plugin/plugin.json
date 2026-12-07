@@ -1,0 +1,9 @@
+{
+  "name": "notifier",
+  "version": "0.2.0",
+  "description": "Local macOS banners for Codex answers and click-to-focus for supported iTerm2 and tmux sessions.",
+  "license": "MIT",
+  "author": {"name": "Sawyer"},
+  "hooks": "./hooks/codex.json",
+  "skills": "./codex-skills/"
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Terminal routing and click-to-focus for Claude Code notifications.
+"""Terminal routing and click-to-focus for Codex CLI and Claude Code notifications.
 
 hook.py imports this module to build a notification. A click on a delivered
 notification runs a stable copy of it as `notify.py --focus <target>`.
@@ -19,21 +19,31 @@ import subprocess
 import sys
 import time
 
-AGENT = "Claude Code"
 HERE = Path(__file__).resolve().parent
-# Clicks run outside the terminal environment, from a copy kept in the state
-# directory. That copy finds its settings and log beside itself.
 IN_PLUGIN = (HERE.parent / ".claude-plugin/plugin.json").is_file()
-STATE_DIR = (Path(os.environ.get("AGENT_NOTIFIER_HOME") or
-                  Path.home() / "Library/Application Support/agent-notifier").expanduser()
-             if IN_PLUGIN else HERE)
-DEFAULT_APP = Path.home() / "Applications/Claude Notifications.app"
-ROUTE_LOG = STATE_DIR / "routing.jsonl"
-try:
-    SETTINGS = json.loads((STATE_DIR / "settings.json").read_text())
-except (OSError, ValueError):
-    SETTINGS = {}
-NOTIFIER = Path(SETTINGS.get("notifier") or DEFAULT_APP / "Contents/MacOS/terminal-notifier")
+
+
+def configure_host(host):
+    """Both plugin hosts use the same click code with independent app identities and state."""
+    global AGENT, DEFAULT_APP, STATE_DIR, ROUTE_LOG, NOTIFIER
+    if host == "codex":
+        AGENT = "Codex"
+        DEFAULT_APP = Path.home() / "Applications/Agent Notifier for Codex.app"
+        plugin_state = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "notification-support/agent-notifier"
+    else:
+        AGENT = "Claude Code"
+        DEFAULT_APP = Path.home() / "Applications/Claude Notifications.app"
+        plugin_state = Path(os.environ.get("AGENT_NOTIFIER_HOME") or Path.home() / "Library/Application Support/agent-notifier")
+    STATE_DIR = plugin_state.expanduser() if IN_PLUGIN else HERE
+    ROUTE_LOG = STATE_DIR / "routing.jsonl"
+    try:
+        settings = json.loads((STATE_DIR / "settings.json").read_text())
+    except (OSError, ValueError):
+        settings = {}
+    NOTIFIER = Path(settings.get("notifier") or DEFAULT_APP / "Contents/MacOS/terminal-notifier")
+
+
+configure_host("claude")
 
 ITERM_SESSIONS = '''tell application "iTerm2"
     set sessionRows to ""
@@ -220,15 +230,15 @@ def is_claude_process(process, argv):
 
 def validate_terminal_tty(target, tty):
     if not tty.startswith("/dev/"):
-        raise ValueError("The originating Claude process has no terminal.")
+        raise ValueError("The originating agent has no terminal.")
     if target.get("socket"):
         rows = tmux(target, "list-panes", "-a", "-F", "#{pane_id}|#{pane_tty}")
         panes = {row.split("|", 1)[0] for row in rows.splitlines()
                  if row.partition("|")[2] == tty}
         if len(panes) != 1 or target["pane"] not in panes:
-            raise ValueError("Claude's terminal does not match its captured tmux pane.")
+            raise ValueError("The terminal does not match its captured tmux pane.")
     elif not target.get("iterm_id"):
-        raise ValueError("Claude's terminal has no local iTerm destination.")
+        raise ValueError("The terminal has no local iTerm destination.")
 
 
 def capture_claude_target(pid=None, tmux_bin=None):
@@ -261,6 +271,56 @@ def capture_claude_target(pid=None, tmux_bin=None):
     raise ValueError("No originating Claude terminal process found.")
 
 
+def codex_terminals():
+    rows = run(["/bin/ps", "-U", str(os.getuid()), "-o", "pid=,tty=,lstart=,comm="],
+               env={**os.environ, "LC_ALL": "C"})
+    result = []
+    for row in rows.splitlines():
+        fields = row.split(None, 7)
+        if len(fields) != 8 or fields[1] in ("??", "?") or Path(fields[7]).name != "codex":
+            continue
+        try:
+            argv, environ = process_args(fields[0])
+        except (OSError, ValueError):
+            continue  # process may have exited between ps and sysctl
+        result.append({"pid": fields[0], "tty": "/dev/" + fields[1],
+                       "started": " ".join(fields[2:7]), "argv": argv, "environ": environ})
+    return result
+
+
+def resumed_session(argv):
+    # An exact CLI session UUID is usable evidence. Never match a UUID embedded
+    # in a prompt, a directory, or a process's inherited daemon environment.
+    index = 1
+    value_options = {"-c", "--config", "-p", "--profile", "-m", "--model", "-C", "--cd",
+                     "--enable", "--disable", "--remote", "--remote-auth-token-env"}
+    while index < len(argv) and argv[index].startswith("-"):
+        option = argv[index]
+        if option in value_options:
+            index += 2
+        elif "=" in option or option in {"--no-alt-screen", "--full-auto", "--no-daemon"}:
+            index += 1
+        else:
+            return None  # unknown option: don't guess where its value ends
+    if index + 1 < len(argv) and argv[index] == "resume":
+        if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", argv[index + 1]):
+            return argv[index + 1].lower()
+    return None
+
+
+def capture_codex_target(event, tmux_bin=None):
+    session_id = str(event.get("session_id") or "").lower()
+    matches = [p for p in codex_terminals() if resumed_session(p["argv"]) == session_id]
+    if len(matches) != 1:
+        raise ValueError("No unique Codex terminal for this conversation. Resume it with its explicit session ID.")
+    process = matches[0]
+    target = capture_target(process["environ"], tmux_bin)
+    validate_terminal_tty(target, process["tty"])
+    target.update(codex_session_id=session_id, codex_pid=process["pid"],
+                  codex_tty=process["tty"], codex_started=process["started"])
+    return target
+
+
 def iterm_sessions():
     rows = run(["/usr/bin/osascript", "-"], input=ITERM_SESSIONS, timeout=30)
     return [dict(zip(("id", "tty"), row.split("|", 1)))
@@ -284,7 +344,7 @@ def choose_session(target, attached, sessions, current_session):
 
 def resolve_target(target):
     if not target.get("socket"):
-        origin_tty = target.get("claude_tty")
+        origin_tty = target.get("codex_tty") or target.get("claude_tty")
         for session in iterm_sessions():
             if session["id"] == target.get("iterm_id") and (
                     not origin_tty or session["tty"] == origin_tty):
@@ -325,6 +385,11 @@ def focus_iterm(session_id):
 
 
 def focus(target):
+    if target.get("codex_session_id"):
+        current = capture_codex_target({"session_id": target["codex_session_id"]}, tmux_bin=target.get("tmux_bin"))
+        if any(current.get(key) != target.get(key) for key in
+               ("codex_pid", "codex_tty", "codex_started", "socket", "server_pid", "pane", "pane_pid")):
+            raise ValueError("The original Codex terminal has changed; use a newer notification.")
     if target.get("claude_pid"):
         current = capture_claude_target(pid=target["claude_pid"], tmux_bin=target.get("tmux_bin"))
         if any(current.get(key) != target.get(key) for key in
@@ -386,7 +451,8 @@ def notification_args(event, message, target):
     """Build the notifier command. `message` is never placed in a shell string."""
     attention = event.get("hook_event_name") == "Notification"
     project = os.path.basename((event.get("cwd") or "").rstrip("/")) or AGENT
-    group = "claude:" + (compact(event.get("session_id"), 100) or "default") + ":" + target.get("pane", "")
+    prefix = "codex:" if AGENT == "Codex" else "claude:"
+    group = prefix + (compact(event.get("session_id"), 100) or "default") + ":" + target.get("pane", "")
     if attention:
         group += ":attention"
     args = [str(NOTIFIER),
